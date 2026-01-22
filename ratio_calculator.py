@@ -1029,6 +1029,8 @@ class RatioCalculator:
             denom_prior = self._get_field(denominator_field, i + 1)
             
             if numerator is None or denom_current is None:
+                # FIXED: Log debug message instead of silent break
+                logger.debug(f"{name}: Missing data at period {i}")
                 break
             
             # Use average if prior available
@@ -1041,9 +1043,12 @@ class RatioCalculator:
                 ratio = numerator / avg_denom
                 trend.append(ratio)
             else:
+                # FIXED: Log warning instead of silent break
+                logger.warning(f"{name}: Denominator <= 0 at period {i}, stopping calculation")
                 break
         
         if not trend:
+            logger.warning(f"{name}: No valid data points calculated")
             return None
         
         current_value = trend[0]
@@ -1283,7 +1288,8 @@ class RatioCalculator:
         # Calculate components
         net_margin = net_income / revenue if revenue > 0 else 0
         asset_turnover = revenue / total_assets if total_assets > 0 else 0
-        equity_multiplier = total_assets / total_equity if total_equity > 0 else 0
+        # FIXED: Handle negative equity (common for companies with aggressive buybacks like Apple)
+        equity_multiplier = total_assets / total_equity if total_equity != 0 else 0
         
         # Calculate ROE
         roe = net_margin * asset_turnover * equity_multiplier
@@ -1426,6 +1432,8 @@ class RatioCalculator:
             denom_prior = self._get_field(denominator_field, i + 1)
             
             if numerator is None or denom_current is None:
+                # FIXED: Log debug message instead of silent break
+                logger.debug(f"{name}: Missing data at period {i}")
                 break
             
             # Use average if prior available
@@ -1434,13 +1442,16 @@ class RatioCalculator:
             else:
                 avg_denom = denom_current
             
-            if avg_denom > 0:
+            # FIXED: Handle negative equity (common for companies with heavy buybacks like Apple)
+            if avg_denom != 0:
                 ratio = numerator / avg_denom
                 trend.append(ratio)
             else:
+                logger.warning(f"{name}: Denominator = 0 at period {i}, stopping calculation")
                 break
         
         if not trend:
+            logger.warning(f"{name}: No valid data points calculated")
             return None
         
         current_value = trend[0]

@@ -451,27 +451,62 @@ class FundamentalAnalystAgent:
         
         # Try to get asset turnover from various sources
         asset_turn = key_ratios.get('AT', 0) or key_ratios.get('Asset Turnover', 0) or 0
-        if asset_turn == 0:
-            efficiency = safe_get(ratios, 'efficiency_ratios', default={}) or {}
-            # efficiency_ratios uses lowercase abbreviations as keys
-            asset_turn = efficiency.get('at', 0) or efficiency.get('asset_turnover', 0) or efficiency.get('total_asset_turnover', 0) or 0
         
-        # If still 0, try efficiency_ratios_dict property
-        if asset_turn == 0 and hasattr(ratios, 'efficiency_ratios_dict'):
+        # FIXED: Use efficiency_ratios_dict property (returns dict) instead of efficiency_ratios (returns list)
+        if asset_turn == 0 and ratios and hasattr(ratios, 'efficiency_ratios_dict'):
             eff_dict = ratios.efficiency_ratios_dict
             asset_turn = eff_dict.get('at', 0) or 0
+        
+        # Fallback: iterate the efficiency_ratios list directly
+        if asset_turn == 0 and ratios and hasattr(ratios, 'efficiency_ratios'):
+            for ratio in ratios.efficiency_ratios:
+                if hasattr(ratio, 'abbreviation') and ratio.abbreviation == 'AT':
+                    asset_turn = ratio.current_value or 0
+                    break
+        
+        # Ultimate fallback: Calculate Asset Turnover manually from revenue and total assets
+        if asset_turn == 0 and revenue_current > 0:
+            total_assets = safe_get(metrics, 'total_assets', default=0) or 0
+            if total_assets == 0:
+                # Try to get from processed data
+                try:
+                    if hasattr(self._results, 'processed_data') and self._results.processed_data:
+                        from data_processor import StandardField
+                        total_assets = self._results.processed_data.statements.balance_sheet.loc[
+                            StandardField.TOTAL_ASSETS.value
+                        ].iloc[0] if StandardField.TOTAL_ASSETS.value in self._results.processed_data.statements.balance_sheet.index else 0
+                except Exception:
+                    pass
+            if total_assets > 0:
+                asset_turn = revenue_current / total_assets
+                logger.info(f"Calculated Asset Turnover manually: {asset_turn:.2f}x")
         
         growth_ratios = safe_get(ratios, 'growth_ratios', default={}) or {}
         rev_growth = growth_ratios.get('revenue_growth', 0) or 0
         ni_growth = growth_ratios.get('ni_growth', 0) or growth_ratios.get('net_income_growth', 0) or 0
         
-        # Valuation
+        # Valuation - FIXED: Add logging when using defaults
         multiples = safe_get(val, 'key_multiples', default={}) or {}
-        pe = multiples.get('P/E', 15) or 15
-        ev_ebitda = multiples.get('EV/EBITDA', 10) or 10
-        p_fcf = multiples.get('P/FCF', 20) or 20
-        p_book = multiples.get('P/B', 3) or 3
-        p_sales = multiples.get('P/S', 3) or 3
+        pe = multiples.get('P/E')
+        if pe is None or pe == 0:
+            logger.warning(f"P/E ratio unavailable for {self._ticker}, using default 15x")
+            pe = 15
+        ev_ebitda = multiples.get('EV/EBITDA')
+        if ev_ebitda is None or ev_ebitda == 0:
+            logger.warning(f"EV/EBITDA unavailable for {self._ticker}, using default 10x")
+            ev_ebitda = 10
+        p_fcf = multiples.get('P/FCF')
+        if p_fcf is None or p_fcf == 0:
+            logger.warning(f"P/FCF unavailable for {self._ticker}, using default 20x")
+            p_fcf = 20
+        p_book = multiples.get('P/B')
+        if p_book is None or p_book == 0:
+            logger.warning(f"P/B unavailable for {self._ticker}, using default 3x")
+            p_book = 3
+        p_sales = multiples.get('P/S')
+        if p_sales is None or p_sales == 0:
+            logger.warning(f"P/S unavailable for {self._ticker}, using default 3x")
+            p_sales = 3
         
         if pe > 500:
             pe = 30

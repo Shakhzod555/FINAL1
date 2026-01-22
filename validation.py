@@ -753,6 +753,83 @@ class ValidationEngine:
                 severity=ValidationSeverity.ERROR,
                 message=f"Unable to validate ratio calculations: {str(e)}"
             ))
+        
+        # FIXED: Add DuPont Consistency Check
+        self._validate_dupont_consistency()
+    
+    def _validate_dupont_consistency(self) -> None:
+        """
+        Validate DuPont decomposition consistency.
+        
+        DuPont Identity: ROE = Net Margin × Asset Turnover × Equity Multiplier
+        
+        This validates that the individual components multiply to the reported ROE.
+        Inconsistency suggests a calculation or data extraction error.
+        """
+        if 'ratios' not in self._results:
+            return
+        
+        ratios = self._results['ratios']
+        
+        try:
+            # Get DuPont components
+            dupont = self._get_nested_attr(ratios, 'dupont_analysis', None)
+            
+            if dupont is None:
+                return
+            
+            roe = self._get_nested_attr(dupont, 'roe', None)
+            net_margin = self._get_nested_attr(dupont, 'net_margin', None)
+            asset_turnover = self._get_nested_attr(dupont, 'asset_turnover', None)
+            equity_multiplier = self._get_nested_attr(dupont, 'equity_multiplier', None)
+            
+            if all(v is not None for v in [roe, net_margin, asset_turnover, equity_multiplier]):
+                # Calculate expected ROE from components
+                calculated_roe = net_margin * asset_turnover * equity_multiplier
+                
+                # Check if they match within tolerance (1% absolute difference)
+                tolerance = 0.01
+                difference = abs(roe - calculated_roe)
+                
+                if difference <= tolerance:
+                    self._report.add_finding(ValidationFinding(
+                        check_name="DuPont Consistency",
+                        category=ValidationCategory.FORMULA_VERIFICATION,
+                        severity=ValidationSeverity.PASS,
+                        message=f"DuPont decomposition reconciles: ROE={roe:.1%} matches "
+                                f"calculated {net_margin:.1%} × {asset_turnover:.2f}x × {equity_multiplier:.2f}x = {calculated_roe:.1%}"
+                    ))
+                else:
+                    self._report.add_finding(ValidationFinding(
+                        check_name="DuPont Consistency",
+                        category=ValidationCategory.FORMULA_VERIFICATION,
+                        severity=ValidationSeverity.ERROR,
+                        message=f"DuPont decomposition DOES NOT reconcile: Reported ROE={roe:.1%}, "
+                                f"but components yield {calculated_roe:.1%}",
+                        expected_value=calculated_roe,
+                        actual_value=roe,
+                        deviation=difference,
+                        recommendation="Check Asset Turnover and other component calculations"
+                    ))
+                
+                # Additional check: Asset Turnover should not be 0 if ROE is non-zero
+                if asset_turnover == 0 and roe != 0:
+                    self._report.add_finding(ValidationFinding(
+                        check_name="Asset Turnover Validity",
+                        category=ValidationCategory.BUSINESS_LOGIC,
+                        severity=ValidationSeverity.ERROR,
+                        message=f"Asset Turnover is 0 but ROE is {roe:.1%} - this is mathematically impossible",
+                        actual_value=asset_turnover,
+                        recommendation="Check asset turnover data extraction in agent.py"
+                    ))
+        
+        except Exception as e:
+            self._report.add_finding(ValidationFinding(
+                check_name="DuPont Consistency",
+                category=ValidationCategory.FORMULA_VERIFICATION,
+                severity=ValidationSeverity.WARNING,
+                message=f"Unable to validate DuPont consistency: {str(e)}"
+            ))
     
     # -------------------------------------------------------------------------
     # VALUATION CALCULATIONS VALIDATION
